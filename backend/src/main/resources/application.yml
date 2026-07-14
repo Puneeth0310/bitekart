@@ -1,0 +1,39 @@
+spring:
+  application:
+    name: food-delivery-backend
+  datasource:
+    url: jdbc:h2:mem:fooddb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: password
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+  jpa:
+    database-platform: org.hibernate.dialect.H2Dialect
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+# JWT Configurations
+app:
+  jwt:
+    secret: 9a2f9828c47ef7b5a1f26a8d672dfb7e289c0df1b8b8d4f40f02f90a98f1a1d12c8b09337583793e2b9bc3114d66ec0efd8cf4b1b369c3a37ecf6b7012351a66
+    expiration-ms: 86400000 # 1 day
+
+# Mail configuration (Mock/Development)
+  mail:
+    host: smtp.mailtrap.io
+    port: 2525
+    username: mock_user
+    password: mock_password
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
