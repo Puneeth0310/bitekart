@@ -8,10 +8,14 @@ export const authService = {
 
   login: async (credentials) => {
     const response = await api.post('/auth/login', credentials);
+    if (response.data && response.data.token) {
+      sessionStorage.setItem('token', response.data.token);
+    }
     return response.data;
   },
 
   logout: async () => {
+    sessionStorage.removeItem('token');
     const response = await api.post('/auth/logout');
     return response.data;
   },

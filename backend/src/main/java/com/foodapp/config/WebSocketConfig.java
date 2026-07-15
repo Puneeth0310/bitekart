@@ -11,14 +11,15 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
 
-    @Override
-    public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(orderWebSocketHandler(), "/ws")
-                .setAllowedOrigins("*");
+    private final OrderWebSocketHandler orderWebSocketHandler;
+
+    public WebSocketConfig(OrderWebSocketHandler orderWebSocketHandler) {
+        this.orderWebSocketHandler = orderWebSocketHandler;
     }
 
-    @Bean
-    public OrderWebSocketHandler orderWebSocketHandler() {
-        return new OrderWebSocketHandler();
+    @Override
+    public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
+        registry.addHandler(orderWebSocketHandler, "/ws")
+                .setAllowedOrigins("*");
     }
 }

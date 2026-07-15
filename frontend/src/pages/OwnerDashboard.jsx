@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { logoutUser } from '../store/authSlice';
 import api from '../services/axiosConfig';
@@ -33,6 +33,11 @@ export default function OwnerDashboard() {
   const [restaurants, setRestaurants] = useState([]);
   const [selectedRestaurant, setSelectedRestaurant] = useState(null);
   const [loadingRestaurants, setLoadingRestaurants] = useState(true);
+
+  const selectedRestaurantRef = useRef(selectedRestaurant);
+  useEffect(() => {
+    selectedRestaurantRef.current = selectedRestaurant;
+  }, [selectedRestaurant]);
 
   // Active view: 'orders' | 'menu' | 'analytics' | 'profile'
   const [activeTab, setActiveTab] = useState('orders');
@@ -83,6 +88,12 @@ export default function OwnerDashboard() {
   });
   const [profileSuccessMsg, setProfileSuccessMsg] = useState('');
 
+  // Notification states
+  const [notifications, setNotifications] = useState([
+    { id: 1, title: "System Ready", message: "BiteKart Merchant Panel successfully configured.", isRead: false, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+  ]);
+  const [showNotifications, setShowNotifications] = useState(false);
+
   // WebSocket for real-time sync
   useEffect(() => {
     let ws;
@@ -92,9 +103,31 @@ export default function OwnerDashboard() {
         try {
           const data = JSON.parse(event.data);
           // If this is related to our restaurant or orders, refresh!
-          if (selectedRestaurant && data.restaurantId === selectedRestaurant.id && (data.type === 'ORDER_PLACED' || data.type === 'ORDER_STATUS_UPDATED' || data.type === 'DELIVERY_ASSIGNED')) {
-            fetchOrders(selectedRestaurant.id);
-            showToast(`Real-Time Sync: Order #${data.orderId} updated!`);
+          if (selectedRestaurantRef.current && data.restaurantId === selectedRestaurantRef.current.id && (data.type === 'ORDER_PLACED' || data.type === 'ORDER_STATUS_UPDATED' || data.type === 'DELIVERY_ASSIGNED')) {
+            fetchOrders(selectedRestaurantRef.current.id);
+            
+            let msg = `Order #${data.orderId} status updated to: ${data.status.replace(/_/g, ' ')}`;
+            let title = "Order Alert";
+            if (data.type === 'ORDER_PLACED') {
+              title = "New Order Received 🛒";
+              msg = `New order #${data.orderId} has been placed at your restaurant!`;
+            } else if (data.type === 'DELIVERY_ASSIGNED') {
+              title = "Delivery Hero Assigned 🛵";
+              msg = `A delivery partner has accepted order #${data.orderId}`;
+            }
+
+            showToast(msg);
+
+            setNotifications(prev => [
+              {
+                id: Date.now(),
+                title: title,
+                message: msg,
+                isRead: false,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              },
+              ...prev
+            ]);
           }
         } catch (e) {
           console.error("WS error: ", e);
@@ -108,6 +141,15 @@ export default function OwnerDashboard() {
     return () => {
       if (ws) ws.close();
     };
+  }, []);
+
+  // 5-second Auto-Polling Fallback
+  useEffect(() => {
+    if (!selectedRestaurant) return;
+    const interval = setInterval(() => {
+      fetchOrders(selectedRestaurant.id);
+    }, 5000);
+    return () => clearInterval(interval);
   }, [selectedRestaurant]);
 
   const showToast = (msg) => {
@@ -389,6 +431,67 @@ export default function OwnerDashboard() {
                 Business Profile
               </button>
             </nav>
+
+            {/* Notification Bell */}
+            <div className="relative">
+              <button
+                onClick={() => setShowNotifications(!showNotifications)}
+                className="relative rounded-xl border border-slate-800 bg-slate-900 p-2.5 hover:bg-slate-850 transition shadow-inner"
+                title="Notifications"
+              >
+                <span className="text-sm">🔔</span>
+                {notifications.filter(n => !n.isRead).length > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-rose-500 text-[8px] font-black text-white">
+                    {notifications.filter(n => !n.isRead).length}
+                  </span>
+                )}
+              </button>
+
+              <AnimatePresence>
+                {showNotifications && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                    className="absolute right-0 mt-3 w-80 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-4 z-50 text-left space-y-3"
+                  >
+                    <div className="flex justify-between items-center pb-2 border-b border-slate-850">
+                      <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Alerts Board</h4>
+                      <button
+                        onClick={() => {
+                          setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+                          setShowNotifications(false);
+                        }}
+                        className="text-[10px] text-orange-400 font-semibold hover:underline bg-transparent border-0 cursor-pointer"
+                      >
+                        Mark all read
+                      </button>
+                    </div>
+
+                    <div className="max-h-60 overflow-y-auto space-y-2.5 pr-1 scrollbar-thin">
+                      {notifications.length === 0 ? (
+                        <p className="text-xs text-slate-500 text-center py-4">No notifications yet.</p>
+                      ) : (
+                        notifications.map((notif) => (
+                          <div
+                            key={notif.id}
+                            className={`p-2.5 rounded-xl border transition ${
+                              notif.isRead ? 'bg-slate-950/20 border-slate-900 text-slate-400' : 'bg-orange-500/5 border-orange-500/10 text-slate-200'
+                            }`}
+                          >
+                            <div className="flex justify-between items-start gap-2">
+                              <p className="text-xs font-bold">{notif.title}</p>
+                              <span className="text-[8px] text-slate-550 shrink-0 font-medium">{notif.time}</span>
+                            </div>
+                            <p className="text-[10px] mt-1 leading-relaxed">{notif.message}</p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
             <div className="flex items-center gap-3 border-l border-slate-800 pl-4">
               <span className="text-xs text-slate-450 font-bold">{user?.firstName} (Owner)</span>

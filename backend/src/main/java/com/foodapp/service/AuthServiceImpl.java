@@ -87,7 +87,7 @@ public class AuthServiceImpl implements AuthService {
         response.addCookie(cookie);
 
         UserDto userDto = convertToDto(userPrincipal.getUser());
-        return new AuthResponse(userDto, "Login successful");
+        return new AuthResponse(userDto, token, "Login successful");
     }
 
     @Override

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { useDispatch, useSelector } from 'react-redux';
 import { loginUser, clearError } from '../store/authSlice';
@@ -9,7 +9,16 @@ import { motion } from 'framer-motion';
 export default function Login() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { loading, error } = useSelector((state) => state.auth);
+  const { loading, error, isAuthenticated, user } = useSelector((state) => state.auth);
+
+  useEffect(() => {
+    if (isAuthenticated && user) {
+      if (user.role === 'CUSTOMER') navigate('/dashboard');
+      else if (user.role === 'RESTAURANT_OWNER') navigate('/owner/dashboard');
+      else if (user.role === 'DELIVERY_PARTNER') navigate('/delivery/dashboard');
+      else if (user.role === 'ADMIN') navigate('/admin/dashboard');
+    }
+  }, [isAuthenticated, user, navigate]);
 
   const {
     register,

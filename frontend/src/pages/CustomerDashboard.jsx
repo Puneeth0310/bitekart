@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { logoutUser } from '../store/authSlice';
 import { setCart, addToCart, updateQuantity, removeFromCart, clearCart } from '../store/cartSlice';
@@ -34,6 +35,22 @@ export default function CustomerDashboard() {
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
   const cart = useSelector((state) => state.cart);
+
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  // Search parameters
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Category and Notification States
+  const [allMenuItems, setAllMenuItems] = useState([]);
+  const [loadingCategoryItems, setLoadingCategoryItems] = useState(false);
+  const [notifications, setNotifications] = useState([
+    { id: 1, title: "Welcome to BiteKart", message: "Start exploring top restaurants and get hot meals delivered in minutes!", isRead: false, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+  ]);
+  const [showNotifications, setShowNotifications] = useState(false);
 
   // General States
   const [restaurants, setRestaurants] = useState([]);
@@ -149,6 +166,87 @@ export default function CustomerDashboard() {
     setTimeout(() => setCopiedCoupon(''), 3000);
   };
 
+  const fetchAllMenuItems = async () => {
+    if (restaurants.length === 0) return;
+    try {
+      setLoadingCategoryItems(true);
+      const menuPromises = restaurants.map(r => api.get(`/restaurants/${r.id}/menu`));
+      const results = await Promise.all(menuPromises);
+      let items = [];
+      results.forEach((res, index) => {
+        const restaurant = restaurants[index];
+        res.data.forEach(item => {
+          items.push({
+            ...item,
+            restaurantId: restaurant.id,
+            restaurantName: restaurant.name
+          });
+        });
+      });
+      setAllMenuItems(items);
+    } catch (err) {
+      console.error('Error aggregating menu items for categories', err);
+    } finally {
+      setLoadingCategoryItems(false);
+    }
+  };
+
+  const getCategoryFilteredItems = () => {
+    const category = searchParams.get('category');
+    if (!category) return [];
+    const term = category.toLowerCase();
+    return allMenuItems.filter(item => {
+      const catMatch = item.category.toLowerCase().includes(term);
+      const nameMatch = item.name.toLowerCase().includes(term);
+      const descMatch = item.description.toLowerCase().includes(term);
+      
+      if (term.includes('pizza')) {
+        return item.category.toLowerCase().includes('pizza') || nameMatch || catMatch;
+      }
+      if (term.includes('burger')) {
+        return (item.category.toLowerCase().includes('burger') || item.category === 'Mains') && (nameMatch || item.description.toLowerCase().includes('burger'));
+      }
+      if (term.includes('biryani')) {
+        return nameMatch || descMatch || item.category.toLowerCase().includes('biryani');
+      }
+      if (term.includes('chinese')) {
+        return nameMatch || descMatch || item.category.toLowerCase().includes('chinese') || item.name.toLowerCase().includes('noodle') || item.name.toLowerCase().includes('chow');
+      }
+      if (term.includes('healthy')) {
+        return item.isVeg === true && (item.category.toLowerCase().includes('healthy') || item.name.toLowerCase().includes('salad') || item.description.toLowerCase().includes('healthy'));
+      }
+      if (term.includes('south indian')) {
+        return nameMatch || descMatch || item.description.toLowerCase().includes('dosa') || item.description.toLowerCase().includes('idli') || item.category.toLowerCase().includes('south indian');
+      }
+      if (term.includes('indian')) {
+        return nameMatch || descMatch || item.description.toLowerCase().includes('naan') || item.category.toLowerCase().includes('curries') || item.category.toLowerCase().includes('indian');
+      }
+      if (term.includes('dessert')) {
+        return item.category === 'Desserts' || nameMatch || descMatch;
+      }
+      if (term.includes('beverage') || term.includes('drink')) {
+        return item.category === 'Drinks' || nameMatch || item.name.toLowerCase().includes('lassi') || item.name.toLowerCase().includes('shake');
+      }
+      return catMatch || nameMatch || descMatch;
+    });
+  };
+
+  // URL Category query parameter listener
+  useEffect(() => {
+    if (searchParams.get('category') && restaurants.length > 0) {
+      fetchAllMenuItems();
+    }
+  }, [searchParams, restaurants]);
+
+  // 5-second Polling Fallback
+  useEffect(() => {
+    const interval = setInterval(() => {
+      fetchOrders();
+      fetchCart();
+    }, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
   // Fetch initial data
   useEffect(() => {
     fetchRestaurants();
@@ -169,10 +267,23 @@ export default function CustomerDashboard() {
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          if (data.orderId && data.customerId === user?.id) {
+          if (data.orderId && data.customerId === userRef.current?.id) {
             // Check if this belongs to our orders
             fetchOrders();
-            showToastNotification(`Order #${data.orderId} is now ${data.status.replace(/_/g, ' ')}!`);
+            const messageText = `Your order #${data.orderId} is now ${data.status.replace(/_/g, ' ')}`;
+            showToastNotification(`${messageText}!`);
+            
+            setNotifications(prev => [
+              {
+                id: Date.now(),
+                title: "Order Status Updated",
+                message: messageText,
+                isRead: false,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              },
+              ...prev
+            ]);
+
             setTrackingOrder((prev) => {
               if (prev && prev.id === data.orderId) {
                 return { ...prev, status: data.status };
@@ -619,6 +730,67 @@ export default function CustomerDashboard() {
               )}
             </button>
 
+            {/* Notification Bell */}
+            <div className="relative">
+              <button
+                onClick={() => setShowNotifications(!showNotifications)}
+                className="relative rounded-xl border border-slate-800 bg-slate-900 p-2.5 hover:bg-slate-800 transition shadow-inner"
+                title="Notifications"
+              >
+                <span className="text-sm">🔔</span>
+                {notifications.filter(n => !n.isRead).length > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-rose-500 text-[8px] font-black text-white">
+                    {notifications.filter(n => !n.isRead).length}
+                  </span>
+                )}
+              </button>
+
+              <AnimatePresence>
+                {showNotifications && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                    className="absolute right-0 mt-3 w-80 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-4 z-50 text-left space-y-3"
+                  >
+                    <div className="flex justify-between items-center pb-2 border-b border-slate-850">
+                      <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Alerts Board</h4>
+                      <button
+                        onClick={() => {
+                          setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+                          setShowNotifications(false);
+                        }}
+                        className="text-[10px] text-orange-400 font-semibold hover:underline bg-transparent border-0 cursor-pointer"
+                      >
+                        Mark all read
+                      </button>
+                    </div>
+
+                    <div className="max-h-60 overflow-y-auto space-y-2.5 pr-1 scrollbar-thin">
+                      {notifications.length === 0 ? (
+                        <p className="text-xs text-slate-500 text-center py-4">No notifications yet.</p>
+                      ) : (
+                        notifications.map((notif) => (
+                          <div
+                            key={notif.id}
+                            className={`p-2.5 rounded-xl border transition ${
+                              notif.isRead ? 'bg-slate-950/20 border-slate-900 text-slate-400' : 'bg-orange-500/5 border-orange-500/10 text-slate-200'
+                            }`}
+                          >
+                            <div className="flex justify-between items-start gap-2">
+                              <p className="text-xs font-bold">{notif.title}</p>
+                              <span className="text-[8px] text-slate-550 shrink-0 font-medium">{notif.time}</span>
+                            </div>
+                            <p className="text-[10px] mt-1 leading-relaxed">{notif.message}</p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
             <div className="flex items-center gap-3 border-l border-slate-800 pl-4">
               <img
                 src={profileData.profilePictureUrl}
@@ -653,7 +825,178 @@ export default function CustomerDashboard() {
             transition={{ duration: 0.4 }}
             className="space-y-8"
           >
-            {/* Active Order Live Status Widget */}
+            {searchParams.get('category') ? (
+              <div className="space-y-8">
+                {/* Back button and Category title header */}
+                <div className="flex items-center justify-between border-b border-slate-900 pb-4 mb-2">
+                  <div className="text-left">
+                    <button
+                      onClick={() => setSearchParams({})}
+                      className="text-xs font-bold text-slate-500 hover:text-orange-400 transition uppercase tracking-wider flex items-center gap-1 bg-transparent border-0 cursor-pointer"
+                    >
+                      ← Back to home
+                    </button>
+                    <h2 className="text-3xl font-black text-white mt-3 flex items-center gap-3">
+                      <span className="p-2 bg-orange-500/10 text-orange-400 border border-orange-500/20 rounded-xl">
+                        {(() => {
+                          const catMap = {
+                            'Pizza': '🍕',
+                            'Burgers': '🍔',
+                            'Biryani': '🥘',
+                            'Chinese': '🍜',
+                            'Healthy': '🥗',
+                            'South Indian': '🥙',
+                            'Desserts': '🍨',
+                            'Beverages': '🥤'
+                          };
+                          return catMap[searchParams.get('category')] || '🍽️';
+                        })()}
+                      </span>
+                      Trending {searchParams.get('category')} Near You
+                    </h2>
+                    <p className="text-slate-555 text-xs mt-1">Exquisite dishes selected from our premium local merchant kitchens</p>
+                  </div>
+                </div>
+
+                {/* Category Pills/Selector Bar */}
+                <div className="flex gap-2.5 overflow-x-auto pb-4 border-b border-slate-900 scrollbar-none justify-start">
+                  {[
+                    { name: 'Pizza', emoji: '🍕' },
+                    { name: 'Burgers', emoji: '🍔' },
+                    { name: 'Biryani', emoji: '🥘' },
+                    { name: 'Chinese', emoji: '🍜' },
+                    { name: 'Healthy', emoji: '🥗' },
+                    { name: 'South Indian', emoji: '🥙' },
+                    { name: 'Desserts', emoji: '🍨' },
+                    { name: 'Beverages', emoji: '🥤' }
+                  ].map((cat) => {
+                    const isSelected = searchParams.get('category') === cat.name;
+                    return (
+                      <button
+                        key={cat.name}
+                        onClick={() => {
+                          setSelectedRestaurant(null);
+                          setActiveTab('browse');
+                          setSearchParams({ category: cat.name });
+                        }}
+                        className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition whitespace-nowrap border ${
+                          isSelected
+                            ? 'bg-orange-500 border-orange-500 text-white shadow-md shadow-orange-500/10'
+                            : 'bg-slate-900 border-slate-850 text-slate-400 hover:border-slate-700 hover:text-slate-200 cursor-pointer'
+                        }`}
+                      >
+                        <span>{cat.emoji}</span>
+                        <span>{cat.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {loadingCategoryItems ? (
+                  <div className="flex flex-col h-64 items-center justify-center">
+                    <div className="h-10 w-10 animate-spin rounded-full border-4 border-orange-500 border-t-transparent"></div>
+                    <p className="mt-4 text-slate-500 text-xs">Assembling matching kitchen menus...</p>
+                  </div>
+                ) : getCategoryFilteredItems().length === 0 ? (
+                  <div className="text-center py-16 border border-slate-900 rounded-2xl bg-slate-900/10">
+                    <FiAlertTriangle className="mx-auto text-amber-500 h-10 w-10 mb-4 animate-pulse" />
+                    <h3 className="text-sm font-bold text-slate-350">No Items Found</h3>
+                    <p className="text-slate-555 text-xs mt-1 mb-6">No kitchen partners are serving {searchParams.get('category')} dishes right now.</p>
+                    <button
+                      onClick={() => setSearchParams({})}
+                      className="rounded-xl bg-orange-500 hover:bg-orange-600 text-xs font-bold text-white px-5 py-2.5 transition"
+                    >
+                      Browse All Cuisines
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 text-left">
+                    {getCategoryFilteredItems().map((item) => {
+                      const cartItem = cart.items?.find((i) => i.menuItemId === item.id);
+                      return (
+                        <div
+                          key={item.id}
+                          className="bg-slate-900 border border-slate-850 p-5 rounded-2xl flex justify-between gap-4 hover:border-slate-700 transition"
+                        >
+                          <div className="flex-1 space-y-2">
+                            <div className="flex items-center gap-1.5">
+                              {item.isVeg ? (
+                                <span className="h-3.5 w-3.5 border border-emerald-500 flex items-center justify-center rounded bg-emerald-500/10 shrink-0">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+                                </span>
+                              ) : (
+                                <span className="h-3.5 w-3.5 border border-rose-500 flex items-center justify-center rounded bg-rose-500/10 shrink-0">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500"></span>
+                                </span>
+                              )}
+                              <span className="text-[10px] text-slate-500 font-extrabold uppercase tracking-wider">{item.category}</span>
+                            </div>
+
+                            <div>
+                              <h4 className="text-sm font-black text-slate-100">{item.name}</h4>
+                              <button
+                                onClick={() => {
+                                  const rest = restaurants.find(r => r.id === item.restaurantId);
+                                  if (rest) {
+                                    setSelectedRestaurant(rest);
+                                    setSelectedMenuCategory('All');
+                                  }
+                                }}
+                                className="text-[10px] text-orange-400 font-semibold hover:underline bg-transparent border-0 cursor-pointer block mt-0.5"
+                              >
+                                By {item.restaurantName}
+                              </button>
+                            </div>
+
+                            <p className="text-xs text-orange-400 font-black">₹{item.price.toFixed(2)}</p>
+                            <p className="text-[10px] text-slate-450 leading-relaxed line-clamp-2">{item.description}</p>
+                          </div>
+
+                          <div className="w-28 shrink-0 flex flex-col items-center justify-center relative gap-3">
+                            <div className="w-24 h-24 rounded-xl overflow-hidden bg-slate-950 border border-slate-850">
+                              <img
+                                src={item.imageUrl}
+                                alt={item.name}
+                                onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=300'; }}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+
+                            {cartItem ? (
+                              <div className="absolute -bottom-2 bg-slate-900 border border-slate-850 shadow-md rounded-lg flex items-center justify-between gap-2.5 px-2 py-1 select-none">
+                                <button
+                                  onClick={() => handleUpdateCartQuantity(cartItem.id, cartItem.quantity - 1, item.name)}
+                                  className="text-xs text-orange-400 hover:text-white bg-transparent border-0 cursor-pointer"
+                                >
+                                  <FiMinus className="h-3 w-3" />
+                                </button>
+                                <span className="text-xs font-black text-slate-200 w-3 text-center">{cartItem.quantity}</span>
+                                <button
+                                  onClick={() => handleUpdateCartQuantity(cartItem.id, cartItem.quantity + 1, item.name)}
+                                  className="text-xs text-orange-400 hover:text-white bg-transparent border-0 cursor-pointer"
+                                >
+                                  <FiPlus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => handleAddToCart(item)}
+                                disabled={addingToCartId === item.id}
+                                className="absolute -bottom-2 bg-orange-500 hover:bg-orange-600 disabled:bg-slate-800 text-[10px] font-black uppercase text-white shadow-md px-4 py-1.5 rounded-lg transition"
+                              >
+                                {addingToCartId === item.id ? 'Adding...' : 'ADD'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                {/* Active Order Live Status Widget */}
             {(() => {
               const activeOrder = orders.find(o => o.status === 'PLACED' || o.status === 'CONFIRMED' || o.status === 'PREPARING' || o.status === 'OUT_FOR_DELIVERY');
               if (!activeOrder) return null;
@@ -819,8 +1162,9 @@ export default function CustomerDashboard() {
                   <div
                     key={i}
                     onClick={() => {
-                      setSelectedCategory(cat.label);
-                      setSearchTerm(cat.name);
+                      setSelectedRestaurant(null);
+                      setActiveTab('browse');
+                      setSearchParams({ category: cat.name });
                     }}
                     className="flex flex-col items-center gap-2 cursor-pointer group"
                   >
@@ -1019,6 +1363,8 @@ export default function CustomerDashboard() {
                 </div>
               )}
             </div>
+            </>
+            )}
           </motion.div>
         )}
 

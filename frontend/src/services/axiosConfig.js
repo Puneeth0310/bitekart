@@ -8,6 +8,18 @@ const api = axios.create({
   },
 });
 
+// Request interceptor to attach bearer token
+api.interceptors.request.use(
+  (config) => {
+    const token = sessionStorage.getItem('token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
+
 // Response interceptor to handle errors globally
 api.interceptors.response.use(
   (response) => response,

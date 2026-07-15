@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { logoutUser } from '../store/authSlice';
 import api from '../services/axiosConfig';
@@ -26,6 +26,16 @@ export default function DeliveryDashboard() {
   // Active view: 'available' | 'active' | 'completed' | 'profile'
   const [activeTab, setActiveTab] = useState('available');
 
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  const activeTabRef = useRef(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
   // Orders lists
   const [availableOrders, setAvailableOrders] = useState([]);
   const [myOrders, setMyOrders] = useState([]);
@@ -52,6 +62,12 @@ export default function DeliveryDashboard() {
   });
   const [profileSuccessMsg, setProfileSuccessMsg] = useState('');
 
+  // Notification states
+  const [notifications, setNotifications] = useState([
+    { id: 1, title: "System Ready", message: "BiteKart Delivery Driver Panel successfully configured.", isRead: false, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+  ]);
+  const [showNotifications, setShowNotifications] = useState(false);
+
   // Toast
   const [toastMessage, setToastMessage] = useState(null);
 
@@ -68,15 +84,37 @@ export default function DeliveryDashboard() {
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          const isAssignedToMe = data.deliveryPartnerId === user?.id;
-          const isAvailableForPickup = (data.status === 'CONFIRMED' || data.status === 'PREPARING') && (!data.deliveryPartnerId || data.deliveryPartnerId === 'null' || data.deliveryPartnerId === null);
+          const isAssignedToMe = data.deliveryPartnerId === userRef.current?.id;
+          const isAvailableForPickup = (data.status === 'CONFIRMED' || data.status === 'PREPARING' || data.status === 'OUT_FOR_DELIVERY') && (!data.deliveryPartnerId || data.deliveryPartnerId === 'null' || data.deliveryPartnerId === null);
           
           if (isAssignedToMe) {
             fetchData();
-            showToast(`Order #${data.orderId} status updated to: ${data.status.replace(/_/g, ' ')}!`);
+            const msg = `Order #${data.orderId} status updated to: ${data.status.replace(/_/g, ' ')}`;
+            showToast(msg);
+            setNotifications(prev => [
+              {
+                id: Date.now(),
+                title: "My Order Update 🛵",
+                message: msg,
+                isRead: false,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              },
+              ...prev
+            ]);
           } else if (isAvailableForPickup) {
             fetchData();
-            showToast(`New delivery order #${data.orderId} is available!`);
+            const msg = `New delivery order #${data.orderId} is available!`;
+            showToast(msg);
+            setNotifications(prev => [
+              {
+                id: Date.now(),
+                title: "New Delivery Available 🛒",
+                message: msg,
+                isRead: false,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              },
+              ...prev
+            ]);
           } else if (data.type === 'DELIVERY_ASSIGNED' && !isAssignedToMe) {
             // Another driver took this order, refresh list silently to clear it from Available tab
             fetchData();
@@ -93,7 +131,15 @@ export default function DeliveryDashboard() {
     return () => {
       if (ws) ws.close();
     };
-  }, [activeTab]);
+  }, []);
+
+  // 5-second Auto-Polling Fallback
+  useEffect(() => {
+    const interval = setInterval(() => {
+      fetchData();
+    }, 5000);
+    return () => clearInterval(interval);
+  }, []);
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -103,13 +149,14 @@ export default function DeliveryDashboard() {
   const fetchData = async () => {
     try {
       setLoading(true);
-      if (activeTab === 'available') {
+      const currentTab = activeTabRef.current;
+      if (currentTab === 'available') {
         const response = await api.get('/orders/delivery/available');
         setAvailableOrders(response.data);
-      } else if (activeTab === 'active') {
+      } else if (currentTab === 'active') {
         const response = await api.get('/orders/delivery/active');
         setMyOrders(response.data.filter(o => o.status !== 'DELIVERED'));
-      } else if (activeTab === 'completed') {
+      } else if (currentTab === 'completed') {
         const response = await api.get('/orders/delivery/active');
         setCompletedOrdersList(response.data.filter(o => o.status === 'DELIVERED'));
       }
@@ -221,6 +268,67 @@ export default function DeliveryDashboard() {
                 Partner Profile
               </button>
             </nav>
+
+            {/* Notification Bell */}
+            <div className="relative">
+              <button
+                onClick={() => setShowNotifications(!showNotifications)}
+                className="relative rounded-xl border border-slate-800 bg-slate-900 p-2.5 hover:bg-slate-850 transition shadow-inner"
+                title="Notifications"
+              >
+                <span className="text-sm">🔔</span>
+                {notifications.filter(n => !n.isRead).length > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-rose-500 text-[8px] font-black text-white">
+                    {notifications.filter(n => !n.isRead).length}
+                  </span>
+                )}
+              </button>
+
+              <AnimatePresence>
+                {showNotifications && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                    className="absolute right-0 mt-3 w-80 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-4 z-50 text-left space-y-3"
+                  >
+                    <div className="flex justify-between items-center pb-2 border-b border-slate-850">
+                      <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Alerts Board</h4>
+                      <button
+                        onClick={() => {
+                          setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+                          setShowNotifications(false);
+                        }}
+                        className="text-[10px] text-orange-400 font-semibold hover:underline bg-transparent border-0 cursor-pointer"
+                      >
+                        Mark all read
+                      </button>
+                    </div>
+
+                    <div className="max-h-60 overflow-y-auto space-y-2.5 pr-1 scrollbar-thin">
+                      {notifications.length === 0 ? (
+                        <p className="text-xs text-slate-500 text-center py-4">No notifications yet.</p>
+                      ) : (
+                        notifications.map((notif) => (
+                          <div
+                            key={notif.id}
+                            className={`p-2.5 rounded-xl border transition ${
+                              notif.isRead ? 'bg-slate-950/20 border-slate-900 text-slate-400' : 'bg-orange-500/5 border-orange-500/10 text-slate-200'
+                            }`}
+                          >
+                            <div className="flex justify-between items-start gap-2">
+                              <p className="text-xs font-bold">{notif.title}</p>
+                              <span className="text-[8px] text-slate-550 shrink-0 font-medium">{notif.time}</span>
+                            </div>
+                            <p className="text-[10px] mt-1 leading-relaxed">{notif.message}</p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
             <div className="flex items-center gap-3 border-l border-slate-800 pl-4">
               <span className="text-xs text-slate-450 font-bold">{profileData.firstName}</span>
